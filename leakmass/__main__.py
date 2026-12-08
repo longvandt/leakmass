@@ -72,7 +72,7 @@ def cmd_gen(a):
             out.write(json.dumps(rec, ensure_ascii=False) + "\n")
             out.flush()
             d = rec["detect"]
-            flag = "LEAK " + ",".join(d["script"][:5] + d["latin"][:5] + d["nonvi"][:5]) if d["leak"] else "ok"
+            flag = "LEAK " + ",".join(d["script"][:5] + d["latin"][:5] + d["english"][:5] + d["nonvi"][:5]) if d["leak"] else "ok"
             print(f"{rec['id']:24s} {len(rec['answer']):5d} chars  {flag}", flush=True)
 
 
@@ -84,7 +84,7 @@ def cmd_detect(a):
         by[(r.get("model", "?"), r["lang"])][0] += d["leak"]
         by[(r.get("model", "?"), r["lang"])][1] += 1
         if a.show and d["leak"]:
-            print(r["id"], d["script"][:8], d["latin"][:8], d["nonvi"][:8])
+            print(r["id"], d["script"][:8], d["latin"][:8], d["english"][:8], d["nonvi"][:8])
     for (m, lang), (k, n) in sorted(by.items()):
         print(f"{m:20s} {lang:8s} {k:4d}/{n:<4d} {100*k/n:5.1f}%")
 

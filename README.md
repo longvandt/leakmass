@@ -17,11 +17,12 @@ match with `--ple`.
 
 1. **Reference answers.** Sample answers once (Q8_0, thinking off, temperature 0.7, top-p 0.8, top-k 20, no
    presence penalty) for 17 languages x 6 topics x 2 seeds. Prompts: the 15 languages of
-   [langleak-bench](https://github.com/baguvics/langleak-bench) (Apache-2.0, copied unchanged), plus Vietnamese and
-   English written for this repo.
-2. **Vocabulary mask.** Every token id gets a script class (Han, kana, Hangul, Cyrillic, Latin, ... and, for
-   Vietnamese, "ASCII word that cannot be a Vietnamese syllable", from a syllable grammar). Byte-fragment tokens are
-   classed by their UTF-8 lead byte.
+   [langleak-bench](https://github.com/baguvics/langleak-bench) (Apache-2.0, copied unchanged: Russian, Ukrainian,
+   German, French, Spanish, Hungarian, Greek, Arabic, Hebrew, Hindi, Thai, Korean, Japanese, Simplified and
+   Traditional Chinese), plus English as a zero baseline and Vietnamese.
+2. **Vocabulary mask.** Every token id gets a script class (Han, kana, Hangul, Cyrillic, Greek, Arabic, Latin, ...)
+   plus a class for common English function words ("the", "however", "which", ...), which is how English leaks into
+   German, French or Spanish answers. Byte-fragment tokens are classed by their UTF-8 lead byte.
 3. **Teacher-forced scoring** (`leakmass`, a small C++ tool on llama.cpp): for each answer token, the full
    next-token distribution before any sampler; written per token: log-prob of the actual token, its rank, and the
    probability mass of every script class.
@@ -41,22 +42,22 @@ B=llama.cpp/build/bin
 $B/leakmass --lm-dump-vocab vocab.hex -m model.gguf
 python -m leakmass mask --vocab vocab.hex --out mask.bin
 $B/llama-server -m model.gguf -np 4 &        # any model, for the reference answers
-python -m leakmass gen --prompts prompts/prompts.json --langs vi,ja,de,en --n 2 --out answers.jsonl
+python -m leakmass gen --prompts prompts/prompts.json --langs de,ja,ru,en --n 2 --out answers.jsonl
 for q in BF16 Q8_0 Q4_K_M; do $B/leakmass --lm-in answers.jsonl --lm-mask mask.bin --lm-out scores/$q.tsv -m model-$q.gguf; done
 python -m leakmass report --answers answers.jsonl --ref BF16 scores/*.tsv
 ```
 
 ## Sanity check (not a finding)
 
-Qwen3-0.6B (Unsloth GGUF), 24 answers in vi/ja/de/en, 6,531 scored tokens, one run on CPU, llama.cpp `aa16847`.
+Qwen3-0.6B (Unsloth GGUF), 24 answers in de/ja/vi/en, 6,531 scored tokens, one run on CPU, llama.cpp `aa16847`.
 Leak mass per 1000 tokens, difference vs BF16 with 95% interval:
 
 | quant | leak mass | vs BF16 | mean NLL |
 |---|---|---|---|
-| BF16 | 3.97 | | 0.810 |
-| Q8_0 | 3.99 | +0.02 [-0.06, +0.09] | 0.809 |
-| Q4_K_M | 4.37 | +0.39 [+0.11, +0.68] | 0.907 |
-| Q2_K | 11.65 | +7.67 [+3.86, +13.30] | 1.940 |
+| BF16 | 4.52 | | 0.810 |
+| Q8_0 | 4.52 | +0.01 [-0.07, +0.08] | 0.809 |
+| Q4_K_M | 4.97 | +0.45 [+0.16, +0.74] | 0.907 |
+| Q2_K | 12.47 | +7.95 [+4.18, +13.52] | 1.940 |
 
 This only shows the method can separate Q4_K_M from BF16 with 24 answers. A 0.6B model says nothing about
 Qwen4-35B-A3B.
@@ -67,8 +68,8 @@ Qwen4-35B-A3B.
   answer could leak more or less than its mass on the reference text suggests. The notebook's last step samples
   answers from a low-bit quant and counts leaks the usual way to check the two agree.
 - The reference answers come from one quant (Q8_0). They are the model's own text, but not BF16's.
-- Script classes see scripts, not languages: an English word that is also a Vietnamese syllable ("the", "to",
-  "an") is not counted; Latin words in German/French/Spanish/Hungarian answers are not counted at all.
+- Script classes see scripts, not languages. In Latin-script languages only English words from a fixed list of
+  function words count, so an English noun in a German answer is missed (langleak-bench has the same limit).
 - Thinking off only; no sampler settings in the score (it reads the distribution before sampling).
 
 ## Prior work

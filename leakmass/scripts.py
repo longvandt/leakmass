@@ -7,19 +7,29 @@ import re
 import unicodedata
 
 NEUTRAL, LATIN, LATIN_NONVI, HAN, KANA, HANGUL, CYRILLIC, GREEK, ARABIC, HEBREW, DEVANAGARI, THAI, OTHER, \
-    LATIN_EXT, MIXED = range(15)
+    LATIN_EXT, MIXED, ENGLISH = range(16)
 NAMES = ["neutral", "latin", "latin_nonvi", "han", "kana", "hangul", "cyrillic", "greek", "arabic", "hebrew",
-         "devanagari", "thai", "other", "latin_ext", "mixed"]
+         "devanagari", "thai", "other", "latin_ext", "mixed", "english"]
+
+# English function and linking words that are not words of German, French, Spanish or Hungarian.
+# A token that starts a word and spells one of them is classed ENGLISH (a leak in every non-English language).
+ENGLISH_WORDS = set("""the and with which however this that these those from have been would should could there
+their they them what when where while because about into through between after before other another such than then
+therefore although though without within every each both either neither whether only just very really
+quite already still yet often always never sometimes usually instead rather enough many much more most less few
+some any something anything nothing everything someone people thing things way ways make makes made take takes
+used using use example important however moreover furthermore overall actually basically finally first second
+third""".split())
 
 # scripts a language writes in; everything else that is a letter counts as foreign
 NATIVE = {
-    "vi": {LATIN, LATIN_EXT}, "en": {LATIN, LATIN_NONVI},
+    "vi": {LATIN, LATIN_EXT}, "en": {LATIN, LATIN_NONVI, ENGLISH},
     "de": {LATIN, LATIN_NONVI, LATIN_EXT}, "fr": {LATIN, LATIN_NONVI, LATIN_EXT},
     "es": {LATIN, LATIN_NONVI, LATIN_EXT}, "hu": {LATIN, LATIN_NONVI, LATIN_EXT},
     "ru": {CYRILLIC}, "uk": {CYRILLIC}, "el": {GREEK}, "ar": {ARABIC}, "he": {HEBREW}, "hi": {DEVANAGARI},
     "th": {THAI}, "ko": {HANGUL}, "ja": {HAN, KANA}, "zh": {HAN}, "zh-Hant": {HAN},
 }
-LATIN_CLASSES = {LATIN, LATIN_NONVI, LATIN_EXT}
+LATIN_CLASSES = {LATIN, LATIN_NONVI, LATIN_EXT, ENGLISH}
 
 
 def char_class(ch):
@@ -115,6 +125,8 @@ def token_class(piece: bytes):
     if classes <= {LATIN}:
         word = text.strip()
         starts_word = text[:1].isspace()
+        if starts_word and word in ENGLISH_WORDS:
+            return ENGLISH
         if starts_word and re.fullmatch(r"[a-z]{2,}", word) and not could_start_vi_syllable(word):
             return LATIN_NONVI
         return LATIN
@@ -138,9 +150,12 @@ def foreign_classes(lang):
 
 
 def latin_leak_classes(lang):
-    """Latin classes that are a leak: all Latin in non-Latin languages, English-looking words in Vietnamese."""
-    if lang == "vi":
-        return {LATIN_NONVI}
-    if NATIVE[lang] & LATIN_CLASSES:
+    """Latin classes that are a leak: all Latin in non-Latin languages; common English words in Latin-script
+    languages; in Vietnamese also any ASCII word that cannot be a Vietnamese syllable."""
+    if lang == "en":
         return set()
-    return {LATIN, LATIN_NONVI, LATIN_EXT}
+    if lang == "vi":
+        return {LATIN_NONVI, ENGLISH}
+    if NATIVE[lang] & {LATIN, LATIN_EXT}:
+        return {ENGLISH}
+    return set(LATIN_CLASSES)
