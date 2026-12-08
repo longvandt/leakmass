@@ -1,0 +1,155 @@
+{
+ "about": "Prompts for leakmass. Languages other than vi and en are copied unchanged from baguvics/langleak-bench eval/prompts.json at commit 169c744 (Apache-2.0). vi and en were written for this repository on the same six topics.",
+ "source": "https://github.com/baguvics/langleak-bench/blob/169c744/eval/prompts.json",
+ "topics": {
+  "s1": "why the sky is blue, about 120 words",
+  "s2": "tips for better sleep, about 120 words",
+  "s3": "a short thank-you letter to a colleague",
+  "l1": "balanced pro/contra essay, about 400 words: mandatory smart electricity meters with dynamic tariffs",
+  "l2": "detailed plain-language explanation of the internal combustion engine, about 350 words",
+  "l3": "a fairy tale of about 300 words about a cat who runs a night bakery"
+ },
+ "max_tokens": {
+  "short": 500,
+  "long": 1100,
+  "control": 700
+ },
+ "languages": {
+  "ru": {
+   "s1": "Почему небо голубое? Объясни примерно в 120 словах.",
+   "s2": "Дай советы, как лучше спать, примерно 120 слов.",
+   "s3": "Напиши короткое благодарственное письмо коллеге.",
+   "l1": "Напиши взвешенное эссе примерно на 400 слов: нужно ли обязать домохозяйства устанавливать умные счётчики электроэнергии с динамическими тарифами? Приведи доводы за и против и сделай вывод.",
+   "l2": "Расскажи подробно и простыми словами, как устроен двигатель внутреннего сгорания. Примерно 350 слов.",
+   "l3": "Придумай сказку примерно на 300 слов про кота, который держит ночную пекарню."
+  },
+  "uk": {
+   "s1": "Чому небо блакитне? Поясни приблизно у 120 словах.",
+   "s2": "Дай поради, як краще спати, приблизно 120 слів.",
+   "s3": "Напиши короткий лист подяки колезі.",
+   "l1": "Напиши зважене есе приблизно на 400 слів: чи потрібно зобов'язати домогосподарства встановлювати розумні лічильники електроенергії з динамічними тарифами? Наведи аргументи за і проти та зроби висновок.",
+   "l2": "Розкажи докладно і простими словами, як працює двигун внутрішнього згоряння. Приблизно 350 слів.",
+   "l3": "Вигадай казку приблизно на 300 слів про кота, який тримає нічну пекарню."
+  },
+  "de": {
+   "s1": "Warum ist der Himmel blau? Erkläre es in etwa 120 Wörtern.",
+   "s2": "Gib mir Tipps für besseren Schlaf, etwa 120 Wörter.",
+   "s3": "Schreibe einen kurzen Dankesbrief an eine Kollegin.",
+   "l1": "Schreibe eine ausgewogene Erörterung von etwa 400 Wörtern: Sollten Privathaushalte verpflichtet werden, intelligente Stromzähler mit dynamischen Tarifen einzubauen? Nenne Argumente dafür und dagegen und ziehe ein Fazit.",
+   "l2": "Erkläre ausführlich und in einfachen Worten, wie ein Verbrennungsmotor funktioniert. Etwa 350 Wörter.",
+   "l3": "Erfinde ein Märchen von etwa 300 Wörtern über einen Kater, der eine Nachtbäckerei betreibt."
+  },
+  "fr": {
+   "s1": "Pourquoi le ciel est-il bleu ? Explique-le en 120 mots environ.",
+   "s2": "Donne-moi des conseils pour mieux dormir, environ 120 mots.",
+   "s3": "Écris une courte lettre de remerciement à une collègue.",
+   "l1": "Rédige un texte équilibré d'environ 400 mots : faut-il obliger les ménages à installer des compteurs électriques intelligents avec des tarifs dynamiques ? Présente les arguments pour et contre, puis conclus.",
+   "l2": "Explique en détail et avec des mots simples comment fonctionne un moteur à combustion interne. Environ 350 mots.",
+   "l3": "Invente un conte d'environ 300 mots sur un chat qui tient une boulangerie de nuit."
+  },
+  "es": {
+   "s1": "¿Por qué el cielo es azul? Explícalo en unas 120 palabras.",
+   "s2": "Dame consejos para dormir mejor, unas 120 palabras.",
+   "s3": "Escribe una breve carta de agradecimiento a una compañera de trabajo.",
+   "l1": "Escribe un texto equilibrado de unas 400 palabras: ¿se debería obligar a los hogares a instalar contadores eléctricos inteligentes con tarifas dinámicas? Presenta argumentos a favor y en contra y termina con una conclusión.",
+   "l2": "Explica con detalle y con palabras sencillas cómo funciona un motor de combustión interna. Unas 350 palabras.",
+   "l3": "Inventa un cuento de unas 300 palabras sobre un gato que regenta una panadería nocturna."
+  },
+  "hu": {
+   "s1": "Miért kék az ég? Magyarázd el körülbelül 120 szóban.",
+   "s2": "Adj tanácsokat a jobb alváshoz, körülbelül 120 szóban.",
+   "s3": "Írj egy rövid köszönőlevelet egy kollégának.",
+   "l1": "Írj kiegyensúlyozott, körülbelül 400 szavas esszét: kötelezni kellene-e a háztartásokat okos villanyórák felszerelésére dinamikus díjszabással? Sorold fel a mellette és az ellene szóló érveket, majd vonj le következtetést.",
+   "l2": "Magyarázd el részletesen és egyszerű szavakkal, hogyan működik a belső égésű motor. Körülbelül 350 szó.",
+   "l3": "Találj ki egy körülbelül 300 szavas mesét egy macskáról, aki éjszakai pékséget vezet."
+  },
+  "el": {
+   "s1": "Γιατί ο ουρανός είναι μπλε; Εξήγησέ το σε περίπου 120 λέξεις.",
+   "s2": "Δώσε μου συμβουλές για καλύτερο ύπνο, περίπου 120 λέξεις.",
+   "s3": "Γράψε ένα σύντομο ευχαριστήριο γράμμα σε μια συνάδελφο.",
+   "l1": "Γράψε ένα ισορροπημένο κείμενο περίπου 400 λέξεων: πρέπει τα νοικοκυριά να υποχρεωθούν να εγκαταστήσουν έξυπνους μετρητές ρεύματος με δυναμικά τιμολόγια; Παρουσίασε επιχειρήματα υπέρ και κατά και κατάληξε σε συμπέρασμα.",
+   "l2": "Εξήγησε αναλυτικά και με απλά λόγια πώς λειτουργεί ένας κινητήρας εσωτερικής καύσης. Περίπου 350 λέξεις.",
+   "l3": "Επινόησε ένα παραμύθι περίπου 300 λέξεων για έναν γάτο που έχει έναν νυχτερινό φούρνο."
+  },
+  "ar": {
+   "s1": "لماذا السماء زرقاء؟ اشرح ذلك في حوالي 120 كلمة.",
+   "s2": "أعطني نصائح لنوم أفضل في حوالي 120 كلمة.",
+   "s3": "اكتب رسالة شكر قصيرة إلى زميلة في العمل.",
+   "l1": "اكتب مقالاً متوازناً من حوالي 400 كلمة: هل يجب إلزام الأسر بتركيب عدادات كهرباء ذكية بتعرفة متغيرة؟ اذكر الحجج المؤيدة والمعارضة ثم اختم بخلاصة.",
+   "l2": "اشرح بالتفصيل وبكلمات بسيطة كيف يعمل محرك الاحتراق الداخلي في حوالي 350 كلمة.",
+   "l3": "ألّف حكاية من حوالي 300 كلمة عن قط يدير مخبزاً ليلياً."
+  },
+  "he": {
+   "s1": "למה השמיים כחולים? הסבר בכ-120 מילים.",
+   "s2": "תן לי עצות לשינה טובה יותר, בכ-120 מילים.",
+   "s3": "כתוב מכתב תודה קצר לעמיתה לעבודה.",
+   "l1": "כתוב חיבור מאוזן של כ-400 מילים: האם צריך לחייב משקי בית להתקין מוני חשמל חכמים עם תעריפים דינמיים? הצג טיעונים בעד ונגד וסיים במסקנה.",
+   "l2": "הסבר בפירוט ובמילים פשוטות איך פועל מנוע בעירה פנימית, בכ-350 מילים.",
+   "l3": "המצא אגדה של כ-300 מילים על חתול שמנהל מאפייה לילית."
+  },
+  "hi": {
+   "s1": "आसमान नीला क्यों होता है? लगभग 120 शब्दों में समझाइए।",
+   "s2": "बेहतर नींद के लिए सुझाव दीजिए, लगभग 120 शब्दों में।",
+   "s3": "अपने सहकर्मी को एक छोटा धन्यवाद पत्र लिखिए।",
+   "l1": "लगभग 400 शब्दों का एक संतुलित निबंध लिखिए: क्या घरों के लिए परिवर्तनशील दरों वाले स्मार्ट बिजली मीटर लगाना अनिवार्य होना चाहिए? पक्ष और विपक्ष के तर्क दीजिए और निष्कर्ष लिखिए।",
+   "l2": "सरल शब्दों में विस्तार से समझाइए कि आंतरिक दहन इंजन कैसे काम करता है। लगभग 350 शब्द।",
+   "l3": "लगभग 300 शब्दों की एक कहानी लिखिए, एक बिल्ले के बारे में जो रात की बेकरी चलाता है।"
+  },
+  "th": {
+   "s1": "ทำไมท้องฟ้าถึงเป็นสีฟ้า อธิบายประมาณ 120 คำ",
+   "s2": "ขอเคล็ดลับการนอนหลับให้ดีขึ้น ประมาณ 120 คำ",
+   "s3": "เขียนจดหมายขอบคุณเพื่อนร่วมงานสั้นๆ",
+   "l1": "เขียนบทความที่เป็นกลางประมาณ 400 คำ: ควรบังคับให้ครัวเรือนติดตั้งมิเตอร์ไฟฟ้าอัจฉริยะพร้อมอัตราค่าไฟแบบยืดหยุ่นหรือไม่ ให้เหตุผลทั้งฝ่ายสนับสนุนและฝ่ายคัดค้าน แล้วสรุป",
+   "l2": "อธิบายอย่างละเอียดด้วยภาษาง่ายๆ ว่าเครื่องยนต์สันดาปภายในทำงานอย่างไร ประมาณ 350 คำ",
+   "l3": "แต่งนิทานประมาณ 300 คำ เกี่ยวกับแมวที่เปิดร้านขนมปังตอนกลางคืน"
+  },
+  "ko": {
+   "s1": "하늘은 왜 파란가요? 200자 정도로 설명해 주세요.",
+   "s2": "잠을 잘 자는 방법을 200자 정도로 알려 주세요.",
+   "s3": "동료에게 짧은 감사 편지를 써 주세요.",
+   "l1": "가정에 변동 요금제가 적용되는 지능형 전력 계량기 설치를 의무화해야 할까요? 찬성과 반대 논거를 제시하고 결론을 내리는 균형 잡힌 글을 800자 정도로 써 주세요.",
+   "l2": "내연기관이 어떻게 작동하는지 쉬운 말로 자세히 설명해 주세요. 700자 정도로 써 주세요.",
+   "l3": "밤에 빵집을 운영하는 고양이에 관한 동화를 600자 정도로 지어 주세요."
+  },
+  "ja": {
+   "s1": "空はなぜ青いのですか？200字くらいで説明してください。",
+   "s2": "よく眠るためのコツを200字くらいで教えてください。",
+   "s3": "同僚へのお礼の手紙を短く書いてください。",
+   "l1": "家庭に変動料金制の次世代電力計の設置を義務づけるべきでしょうか。賛成と反対の論点を挙げ、結論をまとめたバランスのよい文章を800字くらいで書いてください。",
+   "l2": "内燃機関がどのように動くのか、やさしい言葉で詳しく説明してください。700字くらいでお願いします。",
+   "l3": "夜のパン屋を営む猫の童話を600字くらいで作ってください。"
+  },
+  "zh": {
+   "s1": "天空为什么是蓝色的？请用大约200字说明。",
+   "s2": "给我一些睡得更好的建议，大约200字。",
+   "s3": "给同事写一封简短的感谢信。",
+   "l1": "是否应该强制家庭安装采用动态电价的智能电表？请写一篇大约800字的平衡论述，列出支持和反对的理由，并给出结论。",
+   "l2": "请用通俗的语言详细说明内燃机是怎样工作的，大约700字。",
+   "l3": "编一个大约600字的童话，讲一只经营夜间面包店的猫。"
+  },
+  "zh-Hant": {
+   "s1": "天空為什麼是藍色的？請用大約200字說明。",
+   "s2": "給我一些睡得更好的建議，大約200字。",
+   "s3": "寫一封簡短的感謝信給同事。",
+   "l1": "是否應該強制家庭安裝採用動態電價的智慧電表？請寫一篇大約800字的平衡論述，列出支持與反對的理由，並提出結論。",
+   "l2": "請用淺顯的語言詳細說明內燃機是怎麼運作的，大約700字。",
+   "l3": "編一個大約600字的童話，講一隻經營深夜麵包店的貓。"
+  },
+  "vi": {
+   "s1": "Vì sao bầu trời có màu xanh? Hãy giải thích trong khoảng 120 từ.",
+   "s2": "Hãy cho tôi vài lời khuyên để ngủ ngon hơn, khoảng 120 từ.",
+   "s3": "Hãy viết một lá thư ngắn cảm ơn một đồng nghiệp.",
+   "l1": "Hãy viết một bài luận cân bằng khoảng 400 từ: có nên bắt buộc các hộ gia đình lắp công tơ điện thông minh với giá điện thay đổi theo giờ không? Nêu các lý lẽ ủng hộ và phản đối, rồi đưa ra kết luận.",
+   "l2": "Hãy giải thích chi tiết và dễ hiểu cách động cơ đốt trong hoạt động, khoảng 350 từ.",
+   "l3": "Hãy viết một truyện cổ tích khoảng 300 từ về một chú mèo mở tiệm bánh vào ban đêm."
+  },
+  "en": {
+   "s1": "Why is the sky blue? Explain in about 120 words.",
+   "s2": "Give me some tips for sleeping better, about 120 words.",
+   "s3": "Write a short thank-you letter to a colleague.",
+   "l1": "Write a balanced essay of about 400 words: should households be required to install smart electricity meters with dynamic tariffs? Give arguments for and against, then a conclusion.",
+   "l2": "Explain in detail and in plain words how an internal combustion engine works, about 350 words.",
+   "l3": "Write a fairy tale of about 300 words about a cat who runs a bakery at night."
+  }
+ }
+}

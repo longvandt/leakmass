@@ -1,0 +1,17 @@
+# TRUNK+TABLE. Trunk axis first, table fixed at Q8_0 (the table langleak-bench used), from best to worst.
+Q8_0+Q8_0
+BF16+Q8_0
+UD-Q6_K_XL+Q8_0
+UD-Q5_K_XL+Q8_0
+UD-Q4_K_XL+Q8_0
+UD-IQ4_XS+Q8_0
+UD-IQ4_XS+IQ4_NL   # what Unsloth ships for UD-IQ4_XS; langleak-bench swapped in the Q8_0 table
+UD-Q3_K_XL+Q8_0
+UD-IQ3_XXS+Q8_0
+UD-Q2_K_XL+Q8_0
+UD-IQ2_XXS+Q8_0
+UD-IQ1_M+Q8_0
+# Table axis, trunk fixed at Q8_0
+Q8_0+BF16
+Q8_0+Q5_1
+Q8_0+IQ4_NL
