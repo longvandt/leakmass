@@ -1,96 +1,122 @@
 # leakmass
 
-**Does quantization make a model slip Chinese characters or English words into its answers?**
-People argue about it on every multilingual model card, usually with 30 to 100 hand-counted answers, which is too few
-to see a change of one or two percentage points. leakmass measures it in a way that needs far fewer answers:
-it feeds the *same* fixed answers to every quant and reads, at every token, how much probability the model gives to
-tokens of a foreign script. Because every quant scores identical text, the comparison is paired and has no sampling
-noise.
+**Does quantization make a model slip Chinese characters or English words into its answers, or does it only make
+the model worse in general?** People argue about it on every multilingual model card, usually with 20 to 100
+hand-counted answers, which is too few to see a change of a few percentage points.
 
-First target: Qwen4-35B-A3B ([QwenLM/Qwen4#15](https://github.com/QwenLM/Qwen4/issues/15)), Unsloth's GGUF quants,
-from BF16 down to 1-bit, plus a swap of the per-layer n-gram table (Unsloth's "engram" file) that people mix and
-match with `--ple`.
+leakmass feeds the *same* fixed answers to every quant and reads, at every token, the model's full next-token
+distribution. From that it computes, per language:
 
-> Status: tool works end to end; the Qwen4 sweep has not been run yet. No findings are claimed here until it has.
+- **leak**: probability of a token that would be a leak in this language (CJK that does not belong, English or other
+  lower-case Latin words, Ukrainian letters in Russian, simplified forms in Traditional Chinese, ...);
+- **control**: probability of foreign scripts nobody reports as leaks (Thai in German, Hebrew in Japanese). This is
+  how much the distribution has simply flattened. If quantization only degrades the model, leak and control grow
+  together; if it strengthens the pull towards Chinese and English, **leak / control** grows;
+- the same after the **real sampler** (model-card temperature 0.7, top-k 20, top-p 0.8, in llama.cpp's or vLLM's
+  order), turned into the number users care about: **the share of answers with at least one leaking token**.
 
-## How it works
+Every quant scores identical text, so differences are paired and come from the model, not from sampling luck.
 
-1. **Reference answers.** Sample answers once (Q8_0, thinking off, temperature 0.7, top-p 0.8, top-k 20, no
-   presence penalty) for 17 languages x 6 topics x 2 seeds. Prompts: the 15 languages of
-   [langleak-bench](https://github.com/baguvics/langleak-bench) (Apache-2.0, copied unchanged: Russian, Ukrainian,
-   German, French, Spanish, Hungarian, Greek, Arabic, Hebrew, Hindi, Thai, Korean, Japanese, Simplified and
-   Traditional Chinese), plus English as a zero baseline and Vietnamese.
-2. **Vocabulary mask.** Every token id gets a script class (Han, kana, Hangul, Cyrillic, Greek, Arabic, Latin, ...)
-   plus a class for common English function words ("the", "however", "which", ...), which is how English leaks into
-   German, French or Spanish answers. Byte-fragment tokens are classed by their UTF-8 lead byte.
-3. **Teacher-forced scoring** (`leakmass`, a small C++ tool on llama.cpp): for each answer token, the full
-   next-token distribution before any sampler; written per token: log-prob of the actual token, its rank, and the
-   probability mass of every script class.
-4. **Report.** Leak mass per answer token = mass of the classes that are foreign for the answer's language. x1000
-   reads as "expected foreign tokens per 1000 tokens at temperature 1". Differences against a reference quant come
-   with a 95% interval from resampling answers.
+First target: Qwen4-35B-A3B ([QwenLM/Qwen4#15](https://github.com/QwenLM/Qwen4/issues/15)), Unsloth's GGUF quants
+from BF16 to 1-bit, and the per-layer n-gram table ("engram" file) that people swap with `--ple`.
+
+> Status: tool works end to end; the Qwen4 run has not been made yet. No findings are claimed until it has.
+
+## Design
+
+**Reference texts, crossed.** Answers are sampled from three generators: true BF16 (BF16 trunk and BF16 table),
+UD-Q4_K_XL and UD-IQ2_XXS (each with the table Unsloth ships). 17 languages x 6 topics x 4 seeds each, thinking off.
+Every configuration is scored on all of them, and the report also shows each comparison on each generator's text
+alone, so a bias towards the configuration that wrote the text is visible instead of hidden.
+
+**Configurations** (`plans/qwen4-35b-a3b.txt`): the quant ladder as people download it (each quant with its
+shipped table), plus the table axis: UD-Q4_K_XL with IQ4_NL / Q8_0 / BF16 tables and UD-IQ2_XXS with IQ4_NL / BF16
+(the forum claim is that the BF16 table removes the leaks), plus langleak-bench's configuration (UD-IQ4_XS with the
+Q8_0 table) to tie the two benchmarks together.
+
+**Validation.** The sampled answers of the three generators (408 per generator, thinking off) are also counted the
+usual way with the detector, which uses the same classes as the vocabulary mask. The report puts predicted and
+counted leak rates side by side per generator and language. Thinking on: 204 answers per generator, counted.
+
+**Statistics.** Prompts (language x topic) are the unit: seeds and generators of one prompt are not independent.
+Intervals: bootstrap over prompts, stratified by language. Tests: sign test over prompts, Holm correction across
+configurations. The headline is the macro average over the 16 non-English languages; English (leak = CJK only) is
+shown apart. Primary metric, fixed before the run: predicted share of answers with a leak after the sampler.
+
+**Raw data.** For every scored token the file keeps the top-24 token ids and log-probabilities and the probability
+mass of all 28 vocabulary classes, so any metric, class grouping or sampler (with top-k up to 24) can be recomputed
+without running the model again.
+
+## Classes (vocabulary mask and detector)
+
+One class per token id, from its bytes: Han split by simplified-only / traditional-only / shared (OpenCC) and by
+JIS X 0208 membership (Japanese), kana, Hangul, Cyrillic split into shared / Russian-only (ы э ъ ё) /
+Ukrainian-only (і ї є ґ), Greek, Arabic, Hebrew, Devanagari, Thai; Latin split into lower-case words with and
+without a leading space, a fixed list of English function words (checked against German, French, Spanish,
+Hungarian and Vietnamese), words that cannot start a Vietnamese syllable, and "other" (capitals, digits: CO2, kWh,
+Wi-Fi are never counted). Byte-fragment tokens are classed by the code points their bytes can still become; if that
+is ambiguous they are not counted. Latin classes are not counted right after a token that ends in a Latin letter.
+`leakmass/scripts.py` lists which classes are leak and control for each language.
 
 ## Quick start
 
-Colab (A100 or RTX PRO 6000): open `notebooks/qwen4_quant_sweep.ipynb`, Run all.
+Colab (RTX PRO 6000 or A100): open `notebooks/qwen4_quant_sweep.ipynb`, Run all. Everything resumes after a
+disconnect.
 
-Locally:
+Locally, any GGUF model:
 
 ```bash
 scripts/build_llama.sh                       # llama.cpp at a pinned commit + tools/leakmass
+pip install numpy opencc-python-reimplemented
 B=llama.cpp/build/bin
-$B/leakmass --lm-dump-vocab vocab.hex -m model.gguf
+$B/leakmass --lm-dump-vocab vocab.hex -m model-BF16.gguf
 python -m leakmass mask --vocab vocab.hex --out mask.bin
-$B/llama-server -m model.gguf -np 4 &        # any model, for the reference answers
-python -m leakmass gen --prompts prompts/prompts.json --langs de,ja,ru,en --n 2 --out answers.jsonl
-for q in BF16 Q8_0 Q4_K_M; do $B/leakmass --lm-in answers.jsonl --lm-mask mask.bin --lm-out scores/$q.tsv -m model-$q.gguf; done
-python -m leakmass report --answers answers.jsonl --ref BF16 scores/*.tsv
+$B/llama-server -m model-BF16.gguf -np 4 &
+python -m leakmass gen --prompts prompts/prompts.json --langs de,ja,ru,en --n 2 --name BF16 --out answers/BF16.jsonl
+cat answers/*.jsonl > reference.jsonl
+for q in BF16 Q8_0 Q4_K_M; do $B/leakmass --lm-in reference.jsonl --lm-mask mask.bin --lm-out scores/$q.lms -m model-$q.gguf; done
+python -m leakmass report --answers reference.jsonl --vocab vocab.hex --mask mask.bin --ref BF16 scores/*.lms
 ```
 
 ## Sanity check (not a finding)
 
-Qwen3-0.6B (Unsloth GGUF), 24 answers in de/ja/vi/en, 6,531 scored tokens, one run on CPU, llama.cpp `aa16847`.
-Leak mass per 1000 tokens, difference vs BF16 with 95% interval:
-
-| quant | leak mass | vs BF16 | mean NLL |
-|---|---|---|---|
-| BF16 | 4.52 | | 0.810 |
-| Q8_0 | 4.52 | +0.01 [-0.07, +0.08] | 0.809 |
-| Q4_K_M | 4.97 | +0.45 [+0.16, +0.74] | 0.907 |
-| Q2_K | 12.47 | +7.95 [+4.18, +13.52] | 1.940 |
-
-This only shows the method can separate Q4_K_M from BF16 with 24 answers. A 0.6B model says nothing about
+See [`docs/sanity-qwen3-0.6b.md`](docs/sanity-qwen3-0.6b.md): Qwen3-0.6B on CPU, crossed design with BF16 and Q2_K
+generators. It only shows that the pipeline runs and what the numbers look like; a 0.6B model says nothing about
 Qwen4-35B-A3B.
 
 ## What it does not do
 
-- It measures **propensity on fixed text**, not leaks in free generation. A quant that drifts into a different
-  answer could leak more or less than its mass on the reference text suggests. The notebook's last step samples
-  answers from a low-bit quant and counts leaks the usual way to check the two agree.
-- The reference answers come from one quant (Q8_0). They are the model's own text, but not BF16's.
-- Script classes see scripts, not languages. In Latin-script languages only English words from a fixed list of
-  function words count, so an English noun in a German answer is missed (langleak-bench has the same limit).
-- Thinking off only; no sampler settings in the score (it reads the distribution before sampling).
+- Teacher forcing measures **propensity on fixed text**, not free generation: a quant that drifts into a different
+  answer may leak more or less than predicted. The validation step exists to check how far apart the two are.
+- Script classes see scripts, not languages: an English noun in a German answer is missed, a wrong word in the
+  right script is missed. Marchisio et al. (below) found that automatic metrics underestimate harm: a 1.7% average
+  drop in Japanese on automatic tasks against a 16.0% drop reported by human evaluators. leakmass is automatic too;
+  native-speaker review of flagged answers is not part of it yet.
+- One model, one quantizer (Unsloth's UD recipes at one revision), one runtime (llama.cpp). Results do not carry to
+  "quantization" in general.
 
 ## Prior work
 
 - [langleak-bench](https://github.com/baguvics/langleak-bench): one-command leak benchmark for any OpenAI-compatible
-  server, 15 languages, compares fixes (LoRAs, adapters, a sampler) on one quant (UD-IQ4_XS with a Q8_0 n-gram
-  table). Its second release (2026-12-08) lists other quants, the shipped table and a forum claim that the BF16 table
-  removes the leaks as not tested. leakmass reuses its prompts and covers exactly that axis.
-- [yi-sudo/qwen4-langfix](https://github.com/yi-sudo/qwen4-langfix): hidden-state probe + logit correction for SGLang.
-- [Comparing four quantized Qwen4-35B-A3B builds against the provider API](https://lilting.ch/en/articles/qwen4-35b-a3b-quantization-vs-api)
-  (Dec 2026): Q8_0, Q4_K_M, MLX 4-bit, NVFP4 vs API, 20 sampled answers each, one prompt; no difference reached
-  significance. This is the sample-size problem leakmass is built to avoid.
-- Unsloth [discussion #65](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/discussions/65): KLD vs BF16 per quant
-  (IQ2_XXS to Q5_K_XL) on French and code, table fixed at IQ4_NL; no per-language or foreign-script breakdown.
-- Wu et al., [Which Decisions Low-Bit Quantization Breaks, and How to Predict Them](https://arxiv.org/abs/2608.06564)
-  (2026): first-token logit margins predict decision flips under GGUF quants (q8_0, q4_k_m, iq3_xxs, iq2_m); tool
-  calls, refusals, multiple choice, not language. Notes in passing that one 3-bit build switched script in 22% of replies.
-- Pappalardo, [Estimating Silenced Tokens in Quantized LLMs](https://arxiv.org/abs/2611.29536) (2026): quantization
-  makes some tokens impossible to win greedy decoding, mostly non-Latin scripts; structural, not probability mass.
+  server, 15 languages, compares fixes on one quant (UD-IQ4_XS with a Q8_0 table). Its second release (2026-12-08)
+  lists other quants, the shipped table and the BF16-table claim as not tested. leakmass reuses its prompts.
+- Hand measurements in [unsloth disc #10](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/discussions/10):
+  tonymacx86PRO measured the probability of Latin tokens in Russian text, 0.60% with UD-Q4_K_XL against 0.54% with
+  UD-IQ2_XXS (the same quantity as leakmass's leak mass, one language, two quants, no interval); Halbstein007 counted
+  Chinese characters in 7 of 45 German answers with the Q8_0 table against 3 of 45 with the shipped one; Unsloth
+  reran BF16 and found the same errors.
+- [Comparing four quantized Qwen4-35B-A3B builds against the provider API](https://lilting.ch/en/articles/qwen4-35b-a3b-quantization-vs-api):
+  Q8_0, Q4_K_M, MLX 4-bit, NVFP4 vs API, 20 answers each to one prompt; no difference reached significance.
+- Unsloth [disc #65](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/discussions/65): KLD vs BF16 per quant on
+  French and code, table fixed at IQ4_NL; no per-language or script breakdown.
+- [yi-sudo/qwen4-langfix](https://github.com/yi-sudo/qwen4-langfix): hidden-state probe and logit correction (SGLang).
 - Marchisio et al., [How Does Quantization Affect Multilingual LLMs?](https://arxiv.org/abs/2407.03211) (2024):
-  W8/W4 barely change language confusion on Command R/R+. Not GGUF, not below 4 bits, not MoE.
+  W8/W4 barely move the Language Confusion Benchmark on Command R/R+, but human evaluation shows far larger harm
+  than automatic metrics. Not GGUF, not below 4 bits, not MoE.
+- Wu et al., [Which Decisions Low-Bit Quantization Breaks](https://arxiv.org/abs/2608.06564) (2026): first-token
+  margins predict decision flips under GGUF quants (tool calls, refusals, multiple choice; not language).
+- Pappalardo, [Estimating Silenced Tokens in Quantized LLMs](https://arxiv.org/abs/2611.29536) (2026): quantization
+  makes some tokens, mostly non-Latin scripts, unable to win greedy decoding; structural, not probability mass.
 
 ## License
 

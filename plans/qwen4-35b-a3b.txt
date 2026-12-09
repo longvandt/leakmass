@@ -1,17 +1,22 @@
-# TRUNK+TABLE. Trunk axis first, table fixed at Q8_0 (the table langleak-bench used), from best to worst.
-Q8_0+Q8_0
-BF16+Q8_0
-UD-Q6_K_XL+Q8_0
-UD-Q5_K_XL+Q8_0
+# TRUNK+TABLE, scored on the same reference answers. "shipped" = the table Unsloth ships with that quant.
+# Order keeps disk use low: big files are deleted as soon as no later line needs them.
+#
+# 1. True reference and the table rumour ("the BF16 table removes the leaks") on low-bit trunks
+BF16+BF16
+UD-Q4_K_XL+BF16
+UD-IQ2_XXS+BF16
+# 2. Table axis on a mid trunk: UD-Q4_K_XL with its own table, Q8_0 and BF16 (above)
 UD-Q4_K_XL+Q8_0
+UD-Q4_K_XL+shipped        # IQ4_NL
+# 3. The quant ladder as people download it (each quant with its shipped table)
+Q8_0+shipped              # Q8_0
+UD-Q6_K_XL+shipped        # Q8_0
+UD-Q5_K_XL+shipped        # Q5_1
+UD-IQ4_XS+shipped         # IQ4_NL
+UD-Q3_K_XL+shipped
+UD-IQ3_XXS+shipped
+UD-Q2_K_XL+shipped
+UD-IQ2_XXS+shipped
+UD-IQ1_M+shipped
+# 4. langleak-bench's configuration (UD-IQ4_XS with the Q8_0 table), to tie the two benchmarks together
 UD-IQ4_XS+Q8_0
-UD-IQ4_XS+IQ4_NL   # what Unsloth ships for UD-IQ4_XS; langleak-bench swapped in the Q8_0 table
-UD-Q3_K_XL+Q8_0
-UD-IQ3_XXS+Q8_0
-UD-Q2_K_XL+Q8_0
-UD-IQ2_XXS+Q8_0
-UD-IQ1_M+Q8_0
-# Table axis, trunk fixed at Q8_0
-Q8_0+BF16
-Q8_0+Q5_1
-Q8_0+IQ4_NL

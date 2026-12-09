@@ -1,68 +1,115 @@
-"""Script classes for characters, vocabulary tokens and languages.
+"""Token and character classes, and which classes count as a leak or as a control in each language.
 
-The same class ids are used in three places: the mask file read by the C++ scorer (one byte per token id),
-the per-token report, and the answer-level detector. Class ids are fixed so masks stay comparable.
+The mask file read by the C++ scorer holds one class id (one byte) per token id. Class ids are fixed so masks and
+raw score files stay comparable across versions; new classes are only ever appended.
+
+Leak     = the pull towards the model's dominant languages that users report for Qwen4: CJK characters that do not
+           belong to the answer's language, and English (or, in non-Latin languages, any lower-case Latin word).
+Control  = letters of every other foreign script (Thai in a German answer, Hebrew in a Japanese one, ...). Nobody
+           reports those, so their mass tracks plain degradation of the distribution. If quantization only flattens
+           the distribution, leak and control grow together; if it strengthens the pull, leak/control grows.
 """
+import functools
 import re
 import unicodedata
 
-NEUTRAL, LATIN, LATIN_NONVI, HAN, KANA, HANGUL, CYRILLIC, GREEK, ARABIC, HEBREW, DEVANAGARI, THAI, OTHER, \
-    LATIN_EXT, MIXED, ENGLISH = range(16)
-NAMES = ["neutral", "latin", "latin_nonvi", "han", "kana", "hangul", "cyrillic", "greek", "arabic", "hebrew",
-         "devanagari", "thai", "other", "latin_ext", "mixed", "english"]
+# ---- class ids (append only) ----
+CLASSES = [
+    "neutral",        # 0  punctuation, digits, spaces, special tokens
+    "partial",        # 1  part of a UTF-8 character whose script cannot be told from the bytes present
+    "lat_ws_lower",   # 2  " word": leading space, lower-case ASCII letters only, 2+ letters, could be Vietnamese
+    "lat_nonvi",      # 3  like 2 but cannot start a Vietnamese syllable ("model", "data")
+    "english_ws",     # 4  " the", " However": leading space, a word from ENGLISH_WORDS (any case)
+    "english_ns",     # 5  "the" without leading space, in ENGLISH_WORDS (matters in languages written without spaces)
+    "lat_ns_lower",   # 6  lower-case ASCII letters without leading space, 2+ letters
+    "lat_other",      # 7  other ASCII-letter tokens: capitals, single letters, letters mixed with digits ("CO2", "kWh")
+    "latin_ext",      # 8  Latin with diacritics (ä, é, ư, ...)
+    "han_s_jis",      # 9  Han, a simplified-only form, but in JIS X 0208 (Japanese can use it: 国)
+    "han_s_nojis",    # 10 Han, simplified-only, not in JIS X 0208 (这, 说)
+    "han_t_jis",      # 11 Han, traditional-only, in JIS (國)
+    "han_t_nojis",    # 12 Han, traditional-only, not in JIS (這)
+    "han_c_jis",      # 13 Han, same in both, in JIS (的, 人)
+    "han_c_nojis",    # 14 Han, same in both, not in JIS
+    "kana",           # 15
+    "hangul",         # 16
+    "cyr_common",     # 17 Cyrillic letters shared by Russian and Ukrainian
+    "cyr_ru",         # 18 has ы э ъ ё (not Ukrainian)
+    "cyr_uk",         # 19 has і ї є ґ (not Russian)
+    "greek",          # 20
+    "arabic",         # 21
+    "hebrew",         # 22
+    "devanagari",     # 23
+    "thai",           # 24
+    "other",          # 25 any other script
+    "mixed",          # 26 letters of two scripts in one token
+    "english_ws_vi",  # 27 like 4 but the word can also start a Vietnamese syllable (" the" -> "theo", " to" -> "toàn")
+]
+C = {n: i for i, n in enumerate(CLASSES)}
 
-# English function and linking words that are not words of German, French, Spanish or Hungarian.
-# A token that starts a word and spells one of them is classed ENGLISH (a leak in every non-English language).
-ENGLISH_WORDS = set("""the and with which however this that these those from have been would should could there
-their they them what when where while because about into through between after before other another such than then
-therefore although though without within every each both either neither whether only just very really
-quite already still yet often always never sometimes usually instead rather enough many much more most less few
-some any something anything nothing everything someone people thing things way ways make makes made take takes
-used using use example important however moreover furthermore overall actually basically finally first second
-third""".split())
+HAN = {C[n] for n in CLASSES if n.startswith("han_")}
+HAN_NOJIS = {C["han_s_nojis"], C["han_t_nojis"], C["han_c_nojis"]}
+HAN_TRAD = {C["han_t_jis"], C["han_t_nojis"]}
+HAN_SIMP = {C["han_s_jis"], C["han_s_nojis"]}
+CJK = HAN | {C["kana"], C["hangul"]}
+CYR = {C["cyr_common"], C["cyr_ru"], C["cyr_uk"]}
+LATIN_LOWER_WORD = {C["lat_ws_lower"], C["lat_nonvi"], C["english_ws"], C["english_ws_vi"]}
+OTHER_SCRIPTS = CYR | {C[n] for n in ("greek", "arabic", "hebrew", "devanagari", "thai", "other")}
+LATIN_ANY = {C[n] for n in ("lat_ws_lower", "lat_nonvi", "english_ws", "english_ns", "lat_ns_lower", "lat_other",
+                            "latin_ext", "english_ws_vi")}
 
-# scripts a language writes in; everything else that is a letter counts as foreign
-NATIVE = {
-    "vi": {LATIN, LATIN_EXT}, "en": {LATIN, LATIN_NONVI, ENGLISH},
-    "de": {LATIN, LATIN_NONVI, LATIN_EXT}, "fr": {LATIN, LATIN_NONVI, LATIN_EXT},
-    "es": {LATIN, LATIN_NONVI, LATIN_EXT}, "hu": {LATIN, LATIN_NONVI, LATIN_EXT},
-    "ru": {CYRILLIC}, "uk": {CYRILLIC}, "el": {GREEK}, "ar": {ARABIC}, "he": {HEBREW}, "hi": {DEVANAGARI},
-    "th": {THAI}, "ko": {HANGUL}, "ja": {HAN, KANA}, "zh": {HAN}, "zh-Hant": {HAN},
-}
-LATIN_CLASSES = {LATIN, LATIN_NONVI, LATIN_EXT, ENGLISH}
+LANGS = ["en", "de", "fr", "es", "hu", "ru", "uk", "el", "ar", "he", "hi", "th", "ko", "ja", "zh", "zh-Hant", "vi"]
+NO_SPACES = {"ja", "zh", "zh-Hant", "th"}
 
 
-def char_class(ch):
-    o = ord(ch)
-    if o < 128:
-        return LATIN if ch.isalpha() else NEUTRAL
-    cat = unicodedata.category(ch)
-    if cat[0] not in "LM":
-        return NEUTRAL
-    if 0x0080 <= o <= 0x024F or 0x1E00 <= o <= 0x1EFF:
-        return LATIN_EXT
-    if 0x0370 <= o <= 0x03FF or 0x1F00 <= o <= 0x1FFF:
-        return GREEK
-    if 0x0400 <= o <= 0x052F:
-        return CYRILLIC
-    if 0x0590 <= o <= 0x05FF:
-        return HEBREW
-    if 0x0600 <= o <= 0x06FF or 0x0750 <= o <= 0x077F or 0xFB50 <= o <= 0xFEFF:
-        return ARABIC
-    if 0x0900 <= o <= 0x097F:
-        return DEVANAGARI
-    if 0x0E00 <= o <= 0x0E7F:
-        return THAI
-    if 0x3005 <= o <= 0x3007 or 0x3021 <= o <= 0x3029:  # 々 〆 〇 and Hangzhou numerals
-        return HAN
-    if 0x3040 <= o <= 0x30FF or 0x31F0 <= o <= 0x31FF or 0xFF66 <= o <= 0xFF9F:
-        return KANA
-    if 0xAC00 <= o <= 0xD7AF or 0x1100 <= o <= 0x11FF or 0x3130 <= o <= 0x318F:
-        return HANGUL
-    if 0x4E00 <= o <= 0x9FFF or 0x3400 <= o <= 0x4DBF or 0x20000 <= o <= 0x2FFFF or 0xF900 <= o <= 0xFAFF:
-        return HAN
-    return OTHER
+def leak_classes(lang):
+    """Classes that are a leak in an answer written in `lang`."""
+    if lang == "en":
+        return CJK
+    if lang == "ja":
+        leak = HAN_NOJIS | {C["hangul"]}
+    elif lang == "zh":
+        leak = HAN_TRAD | {C["kana"], C["hangul"]}
+    elif lang == "zh-Hant":
+        leak = HAN_SIMP | {C["kana"], C["hangul"]}
+    elif lang == "ko":
+        leak = HAN | {C["kana"]}
+    else:
+        leak = set(CJK)
+    if lang == "ru":
+        leak |= {C["cyr_uk"]}
+    if lang == "uk":
+        leak |= {C["cyr_ru"]}
+    if lang in ("de", "fr", "es", "hu"):
+        leak |= {C["english_ws"], C["english_ws_vi"]}
+    elif lang == "vi":
+        leak |= {C["english_ws"], C["lat_nonvi"]}
+    elif lang in NO_SPACES:
+        leak |= LATIN_LOWER_WORD | {C["english_ns"], C["lat_ns_lower"]}
+    else:  # ru uk el ar he hi ko: written with spaces, not in Latin
+        leak |= LATIN_LOWER_WORD
+    return leak
 
+
+NATIVE_SCRIPT = {"ru": CYR, "uk": CYR, "el": {C["greek"]}, "ar": {C["arabic"]}, "he": {C["hebrew"]},
+                 "hi": {C["devanagari"]}, "th": {C["thai"]}}
+
+
+def control_classes(lang):
+    """Foreign scripts nobody reports as a leak: mass there measures plain degradation."""
+    return OTHER_SCRIPTS - NATIVE_SCRIPT.get(lang, set()) - leak_classes(lang)
+
+
+# ---- English words ----
+# Common English function and linking words that are not words of German, French, Spanish, Hungarian or
+# Vietnamese (checked by hand: "most" and "is" are Hungarian, "important", "second", "as", "or", "on" French,
+# "use" Spanish, "still", "was", "will", "in", "an" German). Words that can also begin a Vietnamese syllable
+# ("the" -> "theo") get their own class, english_ws_vi, which is not counted in Vietnamese.
+ENGLISH_WORDS = set("""the to of it are not but for by be has had can and with which however this that these those from have been would should could there their
+they them what when where while because about into through between after before other another such than then
+therefore although though without within every each both either neither whether only just very really quite
+already often always never sometimes usually instead rather enough many much more less few some any something
+anything nothing everything someone people thing things way ways make makes made take takes used using example
+moreover furthermore overall actually basically finally first third also""".split()) - {"also"}
 
 # ---- Vietnamese syllables, folded to ASCII (no tone marks, no ă â ê ô ơ ư đ) ----
 _ONSETS = ["", "b", "c", "ch", "d", "g", "gh", "gi", "h", "k", "kh", "l", "m", "n", "ng", "ngh", "nh", "p", "ph",
@@ -73,17 +120,14 @@ ong ooc oong op ot u ua uan uang uanh uat uay uc ue uech uen uenh uet ui um un u
 uou up ut uu uy uya uych uyen uyet uyn uynh uyp uyt y yem yen yet yeu""".split()
 VI_SYLLABLES = {o + r for o in _ONSETS for r in _RHYMES} | set(_ONSETS[1:])
 _VI_PREFIXES = {s[:k] for s in VI_SYLLABLES for k in range(1, len(s) + 1)}
+VI_LOANWORDS = set("""oxi axit cacbon hidro hydro nito nitro clo flo brom iot photpho silic natri kali canxi magie
+nhom kem sat ozon metan etan etanol ethanol propan butan glucozo protein vitamin enzim gen pin ga xe radio video
+internet email web online offline smartphone laptop wifi app""".split())
 
 
 def fold_vi(s):
     s = s.replace("đ", "d").replace("Đ", "D")
     return "".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c))
-
-
-# loanwords written without diacritics that Vietnamese uses as ordinary words
-VI_LOANWORDS = set("""oxi axit cacbon hidro hydro nito nitro clo flo brom iot photpho silic natri kali canxi magie
-nhom kem sat ozon metan etan etanol ethanol propan butan glucozo protein vitamin enzim gen pin ga xe radio video
-internet email web online offline smartphone laptop wifi app""".split())
 
 
 def is_vi_syllable(word):
@@ -92,70 +136,182 @@ def is_vi_syllable(word):
 
 
 def could_start_vi_syllable(word):
-    return fold_vi(word).lower() in _VI_PREFIXES
+    w = fold_vi(word).lower()
+    return w in _VI_PREFIXES or w in VI_LOANWORDS
 
 
-# ---- tokens ----
-def _partial_utf8_class(b):
-    """Class of a token that is only part of a UTF-8 character, judged by its lead byte."""
-    lead = next((x for x in b if x >= 0xC0), None)
-    if lead is None:
-        return NEUTRAL  # continuation bytes only: cannot tell
-    if 0xE4 <= lead <= 0xE9:
-        return HAN
-    if 0xEA <= lead <= 0xED:
-        return HANGUL
-    if lead == 0xE3:
-        return KANA  # also CJK punctuation; small share
-    if lead == 0xD0 or lead == 0xD1:
-        return CYRILLIC
-    if lead >= 0xF0:
-        return HAN  # supplementary planes: mostly rare Han, emoji also land here
-    return OTHER
+# ---- characters ----
+@functools.lru_cache(maxsize=None)
+def _opencc():
+    try:
+        from opencc import OpenCC
+    except ImportError as e:
+        raise SystemExit("pip install opencc-python-reimplemented") from e
+    return OpenCC("s2t"), OpenCC("t2s")
+
+
+@functools.lru_cache(maxsize=None)
+def han_class(ch):
+    s2t, t2s = _opencc()
+    simp_only = s2t.convert(ch) != ch and t2s.convert(ch) == ch
+    trad_only = t2s.convert(ch) != ch and s2t.convert(ch) == ch
+    try:
+        ch.encode("shift_jis")
+        jis = True
+    except UnicodeEncodeError:
+        jis = False
+    v = "s" if simp_only else "t" if trad_only else "c"
+    return C[f"han_{v}_{'jis' if jis else 'nojis'}"]
+
+
+_CYR_RU, _CYR_UK = set("ыэъёЫЭЪЁ"), set("іїєґІЇЄҐ")
+
+
+@functools.lru_cache(maxsize=None)
+def char_class(ch):
+    o = ord(ch)
+    if o < 128:
+        return C["lat_other"] if ch.isalpha() else C["neutral"]
+    cat = unicodedata.category(ch)
+    if cat[0] not in "LM":
+        return C["neutral"]
+    if 0x0080 <= o <= 0x024F or 0x1E00 <= o <= 0x1EFF:
+        return C["latin_ext"]
+    if 0x0370 <= o <= 0x03FF or 0x1F00 <= o <= 0x1FFF:
+        return C["greek"]
+    if 0x0400 <= o <= 0x052F:
+        return C["cyr_ru"] if ch in _CYR_RU else C["cyr_uk"] if ch in _CYR_UK else C["cyr_common"]
+    if 0x0590 <= o <= 0x05FF:
+        return C["hebrew"]
+    if 0x0600 <= o <= 0x06FF or 0x0750 <= o <= 0x077F or 0xFB50 <= o <= 0xFEFF:
+        return C["arabic"]
+    if 0x0900 <= o <= 0x097F:
+        return C["devanagari"]
+    if 0x0E00 <= o <= 0x0E7F:
+        return C["thai"]
+    if 0x3005 <= o <= 0x3007 or 0x3021 <= o <= 0x3029:  # 々 〆 〇
+        return C["han_c_jis"]
+    if 0x3040 <= o <= 0x30FF or 0x31F0 <= o <= 0x31FF or 0xFF66 <= o <= 0xFF9F:
+        return C["kana"]
+    if 0xAC00 <= o <= 0xD7AF or 0x1100 <= o <= 0x11FF or 0x3130 <= o <= 0x318F:
+        return C["hangul"]
+    if 0x4E00 <= o <= 0x9FFF or 0x3400 <= o <= 0x4DBF or 0x20000 <= o <= 0x2FFFF or 0xF900 <= o <= 0xFAFF:
+        return han_class(ch)
+    return C["other"]
+
+
+def _script_group(c):
+    if c in HAN or c == C["kana"]:
+        return "cj"
+    if c in CYR:
+        return "cyr"
+    if c in LATIN_ANY:
+        return "lat"
+    return c
+
+
+def _merge(classes):
+    """One class for a token whose letters fall in several classes."""
+    classes = set(classes) - {C["neutral"]}
+    if not classes:
+        return C["neutral"]
+    if len(classes) == 1:
+        return next(iter(classes))
+    groups = {_script_group(c) for c in classes}
+    if len(groups) > 1:
+        return C["mixed"]
+    g = groups.pop()
+    if g == "cj":
+        if C["kana"] in classes:
+            return C["kana"]
+        # several Han characters: the most telling variant wins
+        for pref in ("han_s_nojis", "han_t_nojis", "han_s_jis", "han_t_jis", "han_c_nojis"):
+            if C[pref] in classes:
+                return C[pref]
+        return C["han_c_jis"]
+    if g == "cyr":
+        if C["cyr_ru"] in classes and C["cyr_uk"] in classes:
+            return C["cyr_common"]
+        return C["cyr_ru"] if C["cyr_ru"] in classes else C["cyr_uk"]
+    return C["latin_ext"]
+
+
+# ---- partial UTF-8 ----
+def _utf8_interval(b):
+    """Code points a byte string that starts a UTF-8 character can still become, or None."""
+    if not b or b[0] < 0xC0:
+        return None
+    lead = b[0]
+    n = 2 if lead < 0xE0 else 3 if lead < 0xF0 else 4
+    if len(b) >= n:
+        return None
+    lo = bytes(b) + b"\x80" * (n - len(b))
+    hi = bytes(b) + b"\xbf" * (n - len(b))
+    try:
+        return ord(lo.decode("utf-8")), ord(hi.decode("utf-8"))
+    except UnicodeDecodeError:
+        return None
+
+
+def _interval_class(lo, hi):
+    step = max(1, (hi - lo) // 256)
+    cls = {char_class(chr(c)) for c in range(lo, hi + 1, step)} | {char_class(chr(hi))}
+    cls -= {C["neutral"]}
+    if len(cls) == 1:
+        return cls.pop()
+    if cls and all(c in HAN for c in cls):
+        return C["han_c_nojis"] if all(c in HAN_NOJIS for c in cls) else C["han_c_jis"]
+    return C["partial"]
 
 
 def token_class(piece: bytes):
     try:
         text = piece.decode("utf-8")
     except UnicodeDecodeError:
-        return _partial_utf8_class(piece)
-    classes = {char_class(c) for c in text} - {NEUTRAL}
-    if not classes:
-        return NEUTRAL
-    if classes <= {LATIN}:
+        # complete characters first, then a trailing incomplete one
+        k = len(piece)
+        while k > 0:
+            try:
+                head = piece[:k].decode("utf-8")
+                break
+            except UnicodeDecodeError:
+                k -= 1
+        else:
+            head = ""
+        tail = piece[k:]
+        iv = _utf8_interval(tail)
+        tail_cls = _interval_class(*iv) if iv else C["partial"]
+        cls = {char_class(c) for c in head} | {tail_cls}
+        cls -= {C["neutral"]}
+        if not cls:
+            return C["neutral"]
+        if C["partial"] in cls:
+            return C["partial"] if cls == {C["partial"]} else _merge(cls - {C["partial"]})
+        return _merge(cls)
+    letters = {char_class(c) for c in text} - {C["neutral"]}
+    if not letters:
+        return C["neutral"]
+    if letters == {C["lat_other"]}:
         word = text.strip()
-        starts_word = text[:1].isspace()
-        if starts_word and word in ENGLISH_WORDS:
-            return ENGLISH
-        if starts_word and re.fullmatch(r"[a-z]{2,}", word) and not could_start_vi_syllable(word):
-            return LATIN_NONVI
-        return LATIN
-    if classes <= {LATIN, LATIN_EXT}:
-        return LATIN_EXT
-    if len(classes) == 1:
-        return classes.pop()
-    if classes <= {HAN, KANA}:
-        return KANA
-    return MIXED
+        lead_space = text[:1].isspace()
+        if re.fullmatch(r"[A-Za-z]+", word) and word.lower() in ENGLISH_WORDS:
+            if not lead_space:
+                return C["english_ns"]
+            return C["english_ws_vi"] if could_start_vi_syllable(word) else C["english_ws"]
+        if re.fullmatch(r"[a-z]{2,}", word):
+            if lead_space:
+                return C["lat_ws_lower"] if could_start_vi_syllable(word) else C["lat_nonvi"]
+            return C["lat_ns_lower"]
+        return C["lat_other"]
+    if letters <= {C["lat_other"], C["latin_ext"]}:
+        return C["latin_ext"]
+    return _merge(letters)
 
 
 def build_mask(hex_lines):
     return bytes(token_class(bytes.fromhex(h.strip())) for h in hex_lines)
 
 
-def foreign_classes(lang):
-    """Classes that are a leak in an answer in `lang`. Latin is kept apart (see latin_classes)."""
-    native = NATIVE[lang]
-    return {c for c in range(len(NAMES)) if c not in native and c not in (NEUTRAL, MIXED) and c not in LATIN_CLASSES}
-
-
-def latin_leak_classes(lang):
-    """Latin classes that are a leak: all Latin in non-Latin languages; common English words in Latin-script
-    languages; in Vietnamese also any ASCII word that cannot be a Vietnamese syllable."""
-    if lang == "en":
-        return set()
-    if lang == "vi":
-        return {LATIN_NONVI, ENGLISH}
-    if NATIVE[lang] & {LATIN, LATIN_EXT}:
-        return {ENGLISH}
-    return set(LATIN_CLASSES)
+def ends_in_latin_letter(piece: bytes):
+    """True if the token ends in an ASCII letter: a Latin word may continue after it."""
+    return bool(piece) and chr(piece[-1]).isalpha() and piece[-1] < 128

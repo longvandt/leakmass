@@ -5,10 +5,15 @@
 // (class ids come from a mask file, one byte per token id, built by `python -m leakmass mask`).
 //
 //   leakmass --lm-dump-vocab vocab.hex -m model.gguf
-//   leakmass --lm-in answers.jsonl --lm-mask mask.bin --lm-out scores.tsv -m model.gguf [-ngl 99] [--ple ...] [-c 4096]
+//   leakmass --lm-in answers.jsonl --lm-mask mask.bin --lm-out scores.lms [--lm-topk 32] -m model.gguf [--ple ...]
 //
 // answers.jsonl: one object per line: {"id": "...", "prompt": "<chat-templated prompt text>", "answer": "<text>"}
-// scores.tsv:    id, i, token, logp, rank, top1, mass_0 ... mass_{K-1}   (one row per answer token)
+// scores.lms (little endian, read by leakmass/rawscores.py):
+//   "LMS2" int32 n_cls int32 K int32 n_vocab
+//   per answer: int32 len, id bytes, int32 n_tok, then n_tok records of
+//     int32 token, float logp, int32 rank, float mass[n_cls], int32 top_id[K], float top_logp[K]
+//   All probabilities are the raw distribution (temperature 1, no sampler), so any sampler can be applied later
+//   from top_id/top_logp, and class masses cover the full vocabulary.
 #include "arg.h"
 #include "common.h"
 #include "log.h"
@@ -22,6 +27,7 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 using json = nlohmann::json;
@@ -38,7 +44,7 @@ static std::string to_hex(const std::string & s) {
 }
 
 int main(int argc, char ** argv) {
-    std::string in_path, mask_path, out_path, vocab_path;
+    std::string in_path, mask_path, out_path, vocab_path, topk_s = "32";
 
     // take our own flags out, pass the rest to llama.cpp's parser
     std::vector<char *> rest = {argv[0]};
@@ -54,6 +60,7 @@ int main(int argc, char ** argv) {
         else if (!strcmp(argv[i], "--lm-mask"))       take(mask_path);
         else if (!strcmp(argv[i], "--lm-out"))        take(out_path);
         else if (!strcmp(argv[i], "--lm-dump-vocab")) take(vocab_path);
+        else if (!strcmp(argv[i], "--lm-topk"))       take(topk_s);
         else rest.push_back(argv[i]);
     }
 
@@ -119,14 +126,18 @@ int main(int argc, char ** argv) {
     const int n_ctx   = llama_n_ctx(ctx);
     const int n_batch = std::min<int>(params.n_batch, n_ctx);
 
+    const int K = std::max(1, std::stoi(topk_s));
     std::ifstream fin(in_path);
-    FILE * fout = fopen(out_path.c_str(), "w");
-    fprintf(fout, "id\ti\ttoken\tlogp\trank\ttop1");
-    for (int c = 0; c < n_cls; c++) fprintf(fout, "\tmass_%d", c);
-    fprintf(fout, "\n");
+    FILE * fout = fopen(out_path.c_str(), "wb");
+    auto w32 = [&](int32_t v) { fwrite(&v, 4, 1, fout); };
+    fwrite("LMS2", 1, 4, fout);
+    w32(n_cls); w32(K); w32(n_vocab);
+
+    // one record per scored token
+    const size_t rec_floats = 3 + n_cls + 2 * K;  // token, logp, rank, mass[], top_id[], top_logp[] (4 bytes each)
+    const int n_threads = std::max(1u, std::thread::hardware_concurrency());
 
     common_batch batch(ctx);
-    std::vector<double> cls(n_cls);
     std::string line;
     int n_rec = 0, n_skip = 0;
     long long n_scored = 0;
@@ -149,8 +160,10 @@ int main(int argc, char ** argv) {
         }
 
         llama_memory_clear(llama_get_memory(ctx), true);
+        const int n_out = n - n_p;  // positions n_p-1 .. n-2 predict the answer tokens
+        std::vector<uint32_t> buf(size_t(n_out) * rec_floats);
 
-        // logits at position j predict token j+1; we need j = n_p-1 .. n-2
+        // logits at position j predict token j+1
         for (int b0 = 0; b0 < n; b0 += n_batch) {
             const int b1 = std::min(n, b0 + n_batch);
             batch.clear();
@@ -164,31 +177,54 @@ int main(int argc, char ** argv) {
                 LOG_ERR("decode failed on %s\n", id.c_str());
                 return 1;
             }
-            for (size_t k = 0; k < outs.size(); k++) {
-                const int j = outs[k];
-                const float * lg = llama_get_logits_ith(ctx, (int32_t) (j - b0)); // batch index
-                const llama_token next = toks[j + 1];
+            if (outs.empty()) continue;
+            llama_synchronize(ctx);
 
-                float mx = lg[0];
-                int top1 = 0;
-                for (int t = 1; t < n_vocab; t++) if (lg[t] > mx) { mx = lg[t]; top1 = t; }
-                std::fill(cls.begin(), cls.end(), 0.0);
-                double z = 0.0;
-                int rank = 0;
-                const float ln = lg[next];
-                for (int t = 0; t < n_vocab; t++) {
-                    const double e = std::exp((double) (lg[t] - mx));
-                    z += e;
-                    cls[mask[t]] += e;
-                    rank += lg[t] > ln;
+            auto work = [&](int t0) {
+                std::vector<double> cls(n_cls);
+                std::vector<int> idx(n_vocab);
+                for (size_t k = t0; k < outs.size(); k += n_threads) {
+                    const int j = outs[k];
+                    const float * lg = llama_get_logits_ith(ctx, (int32_t) (j - b0));  // batch index
+                    const llama_token next = toks[j + 1];
+                    float mx = lg[0];
+                    for (int t = 1; t < n_vocab; t++) mx = std::max(mx, lg[t]);
+                    std::fill(cls.begin(), cls.end(), 0.0);
+                    double z = 0.0;
+                    int rank = 0;
+                    const float ln = lg[next];
+                    for (int t = 0; t < n_vocab; t++) {
+                        const double e = std::exp((double) (lg[t] - mx));
+                        z += e;
+                        cls[mask[t]] += e;
+                        rank += lg[t] > ln;
+                    }
+                    const double lse = mx + std::log(z);
+                    for (int t = 0; t < n_vocab; t++) idx[t] = t;
+                    std::partial_sort(idx.begin(), idx.begin() + K, idx.end(),
+                                      [&](int a, int b) { return lg[a] > lg[b]; });
+                    uint32_t * r = buf.data() + size_t(j + 1 - n_p) * rec_floats;
+                    auto putf = [](uint32_t * d, float f) { memcpy(d, &f, 4); };
+                    auto puti = [](uint32_t * d, int32_t v) { memcpy(d, &v, 4); };
+                    puti(r + 0, next);
+                    putf(r + 1, (float) (ln - lse));
+                    puti(r + 2, rank);
+                    for (int c = 0; c < n_cls; c++) putf(r + 3 + c, (float) (cls[c] / z));
+                    for (int q = 0; q < K; q++) {
+                        puti(r + 3 + n_cls + q, idx[q]);
+                        putf(r + 3 + n_cls + K + q, (float) (lg[idx[q]] - lse));
+                    }
                 }
-                fprintf(fout, "%s\t%d\t%d\t%.6f\t%d\t%d", id.c_str(), j + 1 - n_p, next,
-                        (double) (ln - mx) - std::log(z), rank, top1);
-                for (int c = 0; c < n_cls; c++) fprintf(fout, "\t%.4e", cls[c] / z);
-                fprintf(fout, "\n");
-                n_scored++;
-            }
+            };
+            std::vector<std::thread> pool;
+            for (int t = 0; t < n_threads; t++) pool.emplace_back(work, t);
+            for (auto & th : pool) th.join();
         }
+        w32((int32_t) id.size());
+        fwrite(id.data(), 1, id.size(), fout);
+        w32(n_out);
+        fwrite(buf.data(), 4, buf.size(), fout);
+        n_scored += n_out;
         n_rec++;
         if (n_rec % 10 == 0) LOG_INF("%d answers, %lld tokens scored\n", n_rec, n_scored);
     }
