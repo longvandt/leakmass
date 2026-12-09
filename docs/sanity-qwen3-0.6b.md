@@ -8,14 +8,15 @@ Reference texts: 72 answers sampled from BF16 (6 languages x 6 topics x 2 seeds)
 CPU was stopped early); 14 left out as broken (most Q2_K "German" answers drift into Arabic). 32,039 tokens scored
 per configuration. Model-card sampler (temperature 0.7, top-k 20, top-p 0.8, llama.cpp order).
 
-What it shows about the method:
+What it shows about the method (with the classes of 2026-12-09 morning; the mask has changed since, numbers
+below are from that version):
 
 - Q8_0 is indistinguishable from BF16 on every metric; Q4_K_M raises leak mass and NLL a little.
-- Q2_K raises control-script mass about 10x but leak mass only about 1.6x, so leak/control falls from 14.5 to 2.4:
-  at 2 bits this small model gets worse at everything, and the leak metric alone would have mistaken that for a
-  stronger pull towards English and Chinese. This is why the control class is in the design.
-- With 12 answers per language, the predicted share of leaking answers has intervals of several points; the Qwen4
-  run uses 4 seeds and 3 generators (about 1,200 reference answers).
+- Q2_K raises control-script mass about 10x and leak mass about 1.6x. This does **not** show that Q2_K "only
+  degrades uniformly": leak mass is a background plus a real pull, and the ratio can fall while the pull grows if
+  the background grows faster. Control mass is descriptive only (see docs/analysis-plan.md).
+- The primary metric could not separate even Q2_K from BF16 here (12 answers per language). The Qwen4 run uses
+  about 1,200 reference answers; whether that is enough is part of what the smoke test and the run will show.
 
 ```
 **predicted share of answers with at least one leaking token, after the sampler (%)**, macro average over 5 non-English languages; difference vs `BF16` with 95% interval (bootstrap over prompts), sign test over prompts with Holm correction.

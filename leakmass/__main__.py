@@ -31,6 +31,21 @@ METRICS = {
     "leak_share": "leak mass / mass off the reference token (%)",
     "nll": "mean negative log-likelihood of the reference text (nats)",
 }
+# Decision rule, fixed before the Qwen4 run (docs/analysis-plan.md). Margin in the metric's displayed unit.
+MARGIN = {"p_answer": 2.0}
+
+
+def verdict(diff, lo, hi, margin):
+    """'no practical effect' only if the whole interval is inside +-margin; 'more'/'fewer' only if it is outside."""
+    if lo > margin:
+        return "more leaks"
+    if hi < -margin:
+        return "fewer leaks"
+    if -margin <= lo and hi <= margin:
+        return "no practical effect"
+    return "inconclusive"
+
+
 SCALE = {"p_answer": 100, "leak_s": 1000, "leak_t1": 1000, "ctrl_t1": 1000, "leak_ctrl": 1, "leak_share": 100, "nll": 1}
 
 
@@ -135,9 +150,11 @@ def observed_rates(paths):
     by = collections.defaultdict(lambda: [0, 0, 0])
     for r in _read_jsonl(*paths):
         key = (r.get("set", "?") + ("/think" if r.get("think") else ""), r["lang"])
+        if broken(r["answer"], r["lang"]):
+            by[key][2] += 1
+            continue
         by[key][0] += detect(r["answer"], r["lang"], r.get("user", ""))["leak"]
         by[key][1] += 1
-        by[key][2] += bool(broken(r["answer"], r["lang"]))
     return by
 
 
@@ -154,7 +171,7 @@ def cmd_detect(a):
         for (s2, lang), (k, n, b) in sorted(by.items()):
             if s2 == s:
                 lo, hi = _wilson(k, n)
-                print(f"{s:28s} {lang:8s} leak {k:4d}/{n:<4d} {100*k/n:5.1f}%  [{100*lo:4.1f}, {100*hi:4.1f}]  broken {b}")
+                print(f"{s:28s} {lang:8s} leak {k:4d}/{n:<4d} {100*k/max(1,n):5.1f}%  [{100*lo:4.1f}, {100*hi:4.1f}]  broken (left out) {b}")
                 tot[0] += k; tot[1] += n; tot[2] += b
         print(f"{s:28s} {'all':8s} leak {tot[0]:4d}/{tot[1]:<4d} {100*tot[0]/max(1,tot[1]):5.1f}%  broken {tot[2]}\n")
 
@@ -243,6 +260,8 @@ def summarize(meta, models, ref, metric, ids=None, B=2000, seed=0):
             "diff": s * macro(d),
             "ci": [s * bs[int(0.025 * B)], s * bs[int(0.975 * B)]],
             "p_sign": _sign_test([d[k] for k in clusters if k[0] != "en"]) if name != ref else 1.0,
+            "verdict": verdict(s * macro(d), s * bs[int(0.025 * B)], s * bs[int(0.975 * B)], MARGIN[metric])
+            if metric in MARGIN and name != ref else "",
             "n_answers": len(ids), "n_prompts": len([k for k in clusters if k[0] != "en"]),
         }
     others = [n for n in res if n != ref]
@@ -253,16 +272,18 @@ def summarize(meta, models, ref, metric, ids=None, B=2000, seed=0):
 
 
 def _table(langs, res, metric, ref):
+    rule = (f" Verdict: margin +-{MARGIN[metric]} (fixed before the run, docs/analysis-plan.md)."
+            if metric in MARGIN else " Descriptive only: no verdict is drawn from this metric.")
     lines = [f"**{METRICS[metric]}**, macro average over {len([l for l in langs if l != 'en'])} non-English "
              f"languages; difference vs `{ref}` with 95% interval (bootstrap over prompts), sign test over prompts "
-             f"with Holm correction.", "",
-             "| config | " + " | ".join(langs) + " | macro | vs ref [95% CI] | p (Holm) |",
-             "|---" * (len(langs) + 4) + "|"]
+             f"with Holm correction.{rule}", "",
+             "| config | " + " | ".join(langs) + " | macro | vs ref [95% CI] | p (Holm) | verdict |",
+             "|---" * (len(langs) + 5) + "|"]
     fmt = (lambda x: f"{x:.2f}") if SCALE[metric] != 1 or metric == "nll" else (lambda x: f"{x:.3f}")
     for n, r in res.items():
         lines.append(f"| {n} | " + " | ".join(fmt(r["by_lang"][l]) for l in langs) + f" | **{fmt(r['macro'])}** | "
                      f"{r['diff']:+.2f} [{r['ci'][0]:+.2f}, {r['ci'][1]:+.2f}] | "
-                     f"{'' if n == ref else ('%.3g' % r['p_holm'])} |")
+                     f"{'' if n == ref else ('%.3g' % r['p_holm'])} | {r.get('verdict', '')} |")
     return "\n".join(lines)
 
 
@@ -280,10 +301,15 @@ def cmd_report(a):
         if len(sets) > 1:  # the same comparison on each reference set alone: a bias towards the generator shows here
             for st in sets:
                 ids = [i for i in set.intersection(*(set(m) for m in models.values())) if meta[i]["set"] == st]
+                n_prompts = len({(meta[i]["lang"], meta[i]["topic"]) for i in ids if meta[i]["lang"] != "en"})
+                if n_prompts < 12:
+                    md.append(f"\nOnly answers sampled from `{st}`: too few usable prompts ({n_prompts}) to compare.")
+                    continue
                 _, r2 = summarize(meta, models, ref, metric, ids=ids)
                 out["metrics"][metric][st] = r2
-                md.append(f"\nOnly answers sampled from `{st}`: " + ", ".join(
-                    f"{n} {r['diff']:+.2f} [{r['ci'][0]:+.2f}, {r['ci'][1]:+.2f}]" for n, r in r2.items() if n != ref))
+                md.append(f"\nOnly answers sampled from `{st}` ({n_prompts} prompts): " + ", ".join(
+                    f"{n} {r['diff']:+.2f} [{r['ci'][0]:+.2f}, {r['ci'][1]:+.2f}] {r.get('verdict', '')}".rstrip()
+                    for n, r in r2.items() if n != ref))
         md.append("")
     text = "\n".join(md)
     print(text)
@@ -295,13 +321,24 @@ def cmd_report(a):
 
 # ---------------- validate ----------------
 def cmd_validate(a):
-    """Predicted share of leaking answers (teacher forcing) next to the share counted in sampled answers."""
+    """Predicted share of leaking answers (teacher forcing) next to the share counted in sampled answers.
+
+    Both leave out broken answers. The test that matters for the quant axis is the second table: within one
+    language, does the predicted difference between a configuration and the reference match the counted one?
+    """
     obs = observed_rates(a.sampled)
     cfgs = sorted({s for s, _ in obs if not s.endswith("/think")})
     paths = [os.path.join(a.scores, f"{c}.lms") for c in cfgs if os.path.exists(os.path.join(a.scores, f"{c}.lms"))]
     meta, models = load_metrics(a, paths)
-    rows, xs, ys = [], [], []
-    print("| config | lang | counted (sampled) [95% CI] | predicted, other sets | predicted, own set |")
+    ref = a.ref if a.ref in models else next(iter(models))
+
+    def pred(c, lang, own=None):
+        v = [x["p_answer"] for i, x in models[c].items() if meta[i]["lang"] == lang
+             and (own is None or (meta[i]["set"] == c) == own)]
+        return 100 * float(np.mean(v)) if v else float("nan")
+
+    rows = []
+    print("| config | lang | counted [95% CI] (n, broken left out) | predicted, all reference texts | predicted, other generators only |")
     print("|---|---|---|---|---|")
     for c in cfgs:
         if c not in models:
@@ -309,20 +346,32 @@ def cmd_validate(a):
         for lang in scripts.LANGS:
             if (c, lang) not in obs:
                 continue
-            k, n, _ = obs[(c, lang)]
+            k, n, b = obs[(c, lang)]
             lo, hi = _wilson(k, n)
-            other = [x["p_answer"] for i, x in models[c].items() if meta[i]["lang"] == lang and meta[i]["set"] != c]
-            own = [x["p_answer"] for i, x in models[c].items() if meta[i]["lang"] == lang and meta[i]["set"] == c]
-            po = 100 * float(np.mean(other)) if other else float("nan")
-            pw = 100 * float(np.mean(own)) if own else float("nan")
-            print(f"| {c} | {lang} | {100*k/n:.1f}% [{100*lo:.1f}, {100*hi:.1f}] (n={n}) | {po:.1f}% | {pw:.1f}% |")
-            rows.append({"config": c, "lang": lang, "k": k, "n": n, "pred_other": po, "pred_own": pw})
-            if not math.isnan(po):
-                xs.append(po); ys.append(100 * k / n)
-    if len(xs) > 2:
-        r = float(np.corrcoef(xs, ys)[0, 1])
-        rs = float(np.corrcoef(np.argsort(np.argsort(xs)), np.argsort(np.argsort(ys)))[0, 1])
-        print(f"\nacross {len(xs)} config x language cells: Pearson r = {r:.2f}, Spearman = {rs:.2f}")
+            rate = 100 * k / max(1, n)
+            pa, po = pred(c, lang), pred(c, lang, own=False)
+            print(f"| {c} | {lang} | {rate:.1f}% [{100*lo:.1f}, {100*hi:.1f}] ({n}, {b}) | {pa:.1f}% | {po:.1f}% |")
+            rows.append({"config": c, "lang": lang, "k": k, "n": n, "broken": b, "pred_all": pa, "pred_other": po})
+    print(f"\nDifferences against {ref} within each language (counted vs predicted, percentage points):\n")
+    print("| config | lang | counted diff | predicted diff |")
+    print("|---|---|---|---|")
+    dx, dy = [], []
+    for c in cfgs:
+        if c == ref or c not in models:
+            continue
+        for lang in scripts.LANGS:
+            if (c, lang) in obs and (ref, lang) in obs:
+                k1, n1, _ = obs[(c, lang)]
+                k0, n0, _ = obs[(ref, lang)]
+                od = 100 * (k1 / max(1, n1) - k0 / max(1, n0))
+                pdiff = pred(c, lang) - pred(ref, lang)
+                print(f"| {c} | {lang} | {od:+.1f} | {pdiff:+.1f} |")
+                if not math.isnan(pdiff):
+                    dx.append(pdiff); dy.append(od)
+    if len(dx) > 2:
+        r = float(np.corrcoef(dx, dy)[0, 1])
+        print(f"\n{len(dx)} cells: correlation of predicted and counted differences r = {r:.2f}; "
+              f"mean |predicted - counted| = {float(np.mean(np.abs(np.array(dx) - np.array(dy)))):.1f} points")
     if a.json:
         json.dump(rows, open(a.json, "w"), indent=1)
 
@@ -360,6 +409,7 @@ def main():
         else:
             p.add_argument("--scores", required=True, help="directory with <config>.lms")
             p.add_argument("--sampled", nargs="+", required=True, help="answers sampled from the configs")
+            p.add_argument("--ref", default="BF16+BF16")
     a = ap.parse_args()
     {"mask": cmd_mask, "gen": cmd_gen, "detect": cmd_detect, "report": cmd_report, "validate": cmd_validate}[a.cmd](a)
 

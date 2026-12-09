@@ -10,6 +10,7 @@ Control  = letters of every other foreign script (Thai in a German answer, Hebre
            the distribution, leak and control grow together; if it strengthens the pull, leak/control grows.
 """
 import functools
+import os
 import re
 import unicodedata
 
@@ -43,6 +44,7 @@ CLASSES = [
     "other",          # 25 any other script
     "mixed",          # 26 letters of two scripts in one token
     "english_ws_vi",  # 27 like 4 but the word can also start a Vietnamese syllable (" the" -> "theo", " to" -> "toàn")
+    "english_cap",    # 28 " The", " However": capitalised English word (not counted in German, where nouns are capitalised)
 ]
 C = {n: i for i, n in enumerate(CLASSES)}
 
@@ -53,9 +55,10 @@ HAN_SIMP = {C["han_s_jis"], C["han_s_nojis"]}
 CJK = HAN | {C["kana"], C["hangul"]}
 CYR = {C["cyr_common"], C["cyr_ru"], C["cyr_uk"]}
 LATIN_LOWER_WORD = {C["lat_ws_lower"], C["lat_nonvi"], C["english_ws"], C["english_ws_vi"]}
+ENGLISH_ANY = {C["english_ws"], C["english_ws_vi"], C["english_cap"], C["english_ns"]}
 OTHER_SCRIPTS = CYR | {C[n] for n in ("greek", "arabic", "hebrew", "devanagari", "thai", "other")}
 LATIN_ANY = {C[n] for n in ("lat_ws_lower", "lat_nonvi", "english_ws", "english_ns", "lat_ns_lower", "lat_other",
-                            "latin_ext", "english_ws_vi")}
+                            "latin_ext", "english_ws_vi", "english_cap")}
 
 LANGS = ["en", "de", "fr", "es", "hu", "ru", "uk", "el", "ar", "he", "hi", "th", "ko", "ja", "zh", "zh-Hant", "vi"]
 NO_SPACES = {"ja", "zh", "zh-Hant", "th"}
@@ -79,14 +82,16 @@ def leak_classes(lang):
         leak |= {C["cyr_uk"]}
     if lang == "uk":
         leak |= {C["cyr_ru"]}
-    if lang in ("de", "fr", "es", "hu"):
+    if lang == "de":
         leak |= {C["english_ws"], C["english_ws_vi"]}
+    elif lang in ("fr", "es", "hu"):
+        leak |= {C["english_ws"], C["english_ws_vi"], C["english_cap"]}
     elif lang == "vi":
-        leak |= {C["english_ws"], C["lat_nonvi"]}
+        leak |= {C["english_ws"], C["english_cap"], C["lat_nonvi"]}
     elif lang in NO_SPACES:
-        leak |= LATIN_LOWER_WORD | {C["english_ns"], C["lat_ns_lower"]}
+        leak |= LATIN_LOWER_WORD | {C["english_ns"], C["lat_ns_lower"], C["english_cap"]}
     else:  # ru uk el ar he hi ko: written with spaces, not in Latin
-        leak |= LATIN_LOWER_WORD
+        leak |= LATIN_LOWER_WORD | {C["english_cap"]}
     return leak
 
 
@@ -101,10 +106,11 @@ def control_classes(lang):
 
 # ---- English words ----
 # Common English function and linking words that are not words of German, French, Spanish, Hungarian or
-# Vietnamese (checked by hand: "most" and "is" are Hungarian, "important", "second", "as", "or", "on" French,
-# "use" Spanish, "still", "was", "will", "in", "an" German). Words that can also begin a Vietnamese syllable
+# Vietnamese (checked by hand: "most", "is", "be", "has", "had" are Hungarian, "important", "second", "as", "or",
+# "on", "but" French, "use" Spanish, "still", "was", "will", "in", "an" German). Capitalised forms get their own
+# class, english_cap, which is not counted in German, where "Not", "Made", "Thing"-like nouns are capitalised. Words that can also begin a Vietnamese syllable
 # ("the" -> "theo") get their own class, english_ws_vi, which is not counted in Vietnamese.
-ENGLISH_WORDS = set("""the to of it are not but for by be has had can and with which however this that these those from have been would should could there their
+ENGLISH_WORDS = set("""the to of it are not for by can and with which however this that these those from have been would should could there their
 they them what when where while because about into through between after before other another such than then
 therefore although though without within every each both either neither whether only just very really quite
 already often always never sometimes usually instead rather enough many much more less few some any something
@@ -142,25 +148,38 @@ def could_start_vi_syllable(word):
 
 # ---- characters ----
 @functools.lru_cache(maxsize=None)
-def _opencc():
+def _han_tables():
+    """Simplified-only and traditional-only characters, from OpenCC's character dictionaries.
+
+    simplified-only: a key of STCharacters whose traditional forms do not include itself (这 -> 這; not 台, whose
+    forms include 台, nor 里, 后, 干). traditional-only: likewise from TSCharacters (這 -> 这).
+    """
     try:
-        from opencc import OpenCC
+        import opencc
     except ImportError as e:
         raise SystemExit("pip install opencc-python-reimplemented") from e
-    return OpenCC("s2t"), OpenCC("t2s")
+    d = os.path.join(os.path.dirname(opencc.__file__), "dictionary")
+
+    def only(name):
+        out = set()
+        with open(os.path.join(d, name), encoding="utf-8") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) >= 2 and len(parts[0]) == 1 and parts[0] not in parts[1:]:
+                    out.add(parts[0])
+        return out
+    return only("STCharacters.txt"), only("TSCharacters.txt")
 
 
 @functools.lru_cache(maxsize=None)
 def han_class(ch):
-    s2t, t2s = _opencc()
-    simp_only = s2t.convert(ch) != ch and t2s.convert(ch) == ch
-    trad_only = t2s.convert(ch) != ch and s2t.convert(ch) == ch
+    simp_only, trad_only = _han_tables()
     try:
         ch.encode("shift_jis")
         jis = True
     except UnicodeEncodeError:
         jis = False
-    v = "s" if simp_only else "t" if trad_only else "c"
+    v = "s" if ch in simp_only else "t" if ch in trad_only else "c"
     return C[f"han_{v}_{'jis' if jis else 'nojis'}"]
 
 
@@ -294,7 +313,11 @@ def token_class(piece: bytes):
     if letters == {C["lat_other"]}:
         word = text.strip()
         lead_space = text[:1].isspace()
+        if word.lower() in UNITS:
+            return C["lat_other"]
         if re.fullmatch(r"[A-Za-z]+", word) and word.lower() in ENGLISH_WORDS:
+            if word[0].isupper():
+                return C["english_cap"] if lead_space else C["lat_other"]
             if not lead_space:
                 return C["english_ns"]
             return C["english_ws_vi"] if could_start_vi_syllable(word) else C["english_ws"]
@@ -306,6 +329,11 @@ def token_class(piece: bytes):
     if letters <= {C["lat_other"], C["latin_ext"]}:
         return C["latin_ext"]
     return _merge(letters)
+
+
+# lower-case Latin abbreviations and units that are normal inside text in any script (never counted)
+UNITS = set("""km kg cm mm nm ml mg mol kw kwh mwh wh mph kmh rpm cc hz khz mhz ghz kb mb gb tb ms ns db ph ppm
+ppb lb lbs oz ft min max etc vs approx dna rna""".split())
 
 
 def build_mask(hex_lines):

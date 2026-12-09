@@ -66,7 +66,7 @@ def main():
     ap.add_argument("--work", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--extra", default="", help="extra llama.cpp flags, e.g. '-ngl 99'")
-    ap.add_argument("--topk", type=int, default=24, help="top tokens kept per position (>= the sampler's top-k)")
+    ap.add_argument("--topk", type=int, default=64, help="top tokens kept per position (>= the largest sampler top-k to recompute; llama.cpp default is 40)")
     ap.add_argument("--keep", default="", help="comma list of trunk or table quants not to delete after use")
     a = ap.parse_args()
 

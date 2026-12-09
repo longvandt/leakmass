@@ -5,8 +5,8 @@ A character is a leak if its class is in scripts.leak_classes(lang) (CJK in Germ
 Traditional Chinese answer, non-JIS Han in Japanese, Ukrainian letters in Russian, ...). A Latin word is a leak if
 the class its token would get, " word" when it follows a space and "word" otherwise, is a leak class, unless:
 the word is glued to letters of the answer's own script in a Latin-script language (part of "nghiêng"), the word
-appears in the prompt, or it sits in code, a URL, LaTeX, quotes or brackets. Capitalised words and words with
-digits ("Wi-Fi", "CO2") are never counted, like langleak-bench's strict rule.
+appears in the prompt, or it sits in code, a URL, LaTeX, quotes or brackets. Words with digits ("CO2"), units
+("km", "rpm") and capitalised words other than English function words ("Wi-Fi", brand names) are never counted.
 """
 import re
 

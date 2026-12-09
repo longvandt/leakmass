@@ -1,0 +1,4 @@
+# Smoke test: exercises the 3-shard BF16 path, a non-shipped table with --ple, and a low-bit quant with its own table.
+BF16+BF16
+UD-IQ2_XXS+BF16
+UD-IQ2_XXS+shipped

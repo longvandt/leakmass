@@ -9,9 +9,9 @@ distribution. From that it computes, per language:
 
 - **leak**: probability of a token that would be a leak in this language (CJK that does not belong, English or other
   lower-case Latin words, Ukrainian letters in Russian, simplified forms in Traditional Chinese, ...);
-- **control**: probability of foreign scripts nobody reports as leaks (Thai in German, Hebrew in Japanese). This is
-  how much the distribution has simply flattened. If quantization only degrades the model, leak and control grow
-  together; if it strengthens the pull towards Chinese and English, **leak / control** grows;
+- **control**: probability of foreign scripts nobody reports as leaks (Thai in German, Hebrew in Japanese), which
+  describes how much the distribution has simply flattened. It is descriptive only: a leak/control ratio cannot by
+  itself separate "the pull grew" from "the background grew faster";
 - the same after the **real sampler** (model-card temperature 0.7, top-k 20, top-p 0.8, in llama.cpp's or vLLM's
   order), turned into the number users care about: **the share of answers with at least one leaking token**.
 
@@ -43,9 +43,14 @@ Intervals: bootstrap over prompts, stratified by language. Tests: sign test over
 configurations. The headline is the macro average over the 16 non-English languages; English (leak = CJK only) is
 shown apart. Primary metric, fixed before the run: predicted share of answers with a leak after the sampler.
 
-**Raw data.** For every scored token the file keeps the top-24 token ids and log-probabilities and the probability
-mass of all 28 vocabulary classes, so any metric, class grouping or sampler (with top-k up to 24) can be recomputed
-without running the model again.
+**Decision rule, fixed before the run** ([docs/analysis-plan.md](docs/analysis-plan.md)): verdicts come from the
+95% interval of the difference against BF16 with a margin of 2 percentage points ("no practical effect" only if the
+whole interval is inside it), and must hold on each generator's text, not only pooled. p-values are shown but decide
+nothing: the scoring is deterministic, so tiny differences are always "significant".
+
+**Raw data.** For every scored token the file keeps the top-64 token ids and log-probabilities and the probability
+mass of all 29 vocabulary classes, so any metric, class grouping or sampler (top-k up to 64, which covers llama.cpp's
+default of 40) can be recomputed without running the model again.
 
 ## Classes (vocabulary mask and detector)
 
@@ -53,8 +58,10 @@ One class per token id, from its bytes: Han split by simplified-only / tradition
 JIS X 0208 membership (Japanese), kana, Hangul, Cyrillic split into shared / Russian-only (ы э ъ ё) /
 Ukrainian-only (і ї є ґ), Greek, Arabic, Hebrew, Devanagari, Thai; Latin split into lower-case words with and
 without a leading space, a fixed list of English function words (checked against German, French, Spanish,
-Hungarian and Vietnamese), words that cannot start a Vietnamese syllable, and "other" (capitals, digits: CO2, kWh,
-Wi-Fi are never counted). Byte-fragment tokens are classed by the code points their bytes can still become; if that
+Hungarian and Vietnamese; capitalised forms are not counted in German, where nouns are capitalised), words that
+cannot start a Vietnamese syllable, units and abbreviations (km, rpm, cc: never counted), and "other" (capitals,
+digits: CO2, Wi-Fi, brand names are never counted). Simplified/traditional comes from OpenCC's character tables,
+so characters valid in both (台, 里, 后) are not counted in either. Byte-fragment tokens are classed by the code points their bytes can still become; if that
 is ambiguous they are not counted. Latin classes are not counted right after a token that ends in a Latin letter.
 `leakmass/scripts.py` lists which classes are leak and control for each language.
 
