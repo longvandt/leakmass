@@ -1,0 +1,6 @@
+# Smoke test for a 15 GB GPU (Colab T4, 51 GB RAM): no BF16 or Q8_0 trunk (they do not fit in RAM), so no true
+# reference. Exercises --ple with a non-shipped table (the BF16 table is a lookup table: mmap reads only the rows it
+# needs, so 41 GB on disk is fine), thinking on, and two low/mid-bit quants with their shipped tables.
+UD-Q4_K_XL+shipped
+UD-IQ2_XXS+BF16
+UD-IQ2_XXS+shipped

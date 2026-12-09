@@ -13,6 +13,7 @@ mkdir -p "$DEST/tools/leakmass"
 cp "$HERE/cpp/leakmass.cpp" "$HERE/cpp/CMakeLists.txt" "$DEST/tools/leakmass/"
 grep -q "add_subdirectory(leakmass)" "$DEST/tools/CMakeLists.txt" || echo "add_subdirectory(leakmass)" >> "$DEST/tools/CMakeLists.txt"
 CUDA=OFF; command -v nvcc >/dev/null && CUDA=ON
-cmake -S "$DEST" -B "$DEST/build" -DGGML_CUDA=$CUDA -DLLAMA_CURL=OFF -DCMAKE_BUILD_TYPE=Release
+ARCH=""; [ "$CUDA" = ON ] && ARCH="-DCMAKE_CUDA_ARCHITECTURES=native"
+cmake -S "$DEST" -B "$DEST/build" -DGGML_CUDA=$CUDA $ARCH -DLLAMA_CURL=OFF -DCMAKE_BUILD_TYPE=Release
 cmake --build "$DEST/build" -j"$(nproc)" --target leakmass llama-server
 ls -la "$DEST/build/bin/leakmass" "$DEST/build/bin/llama-server"
