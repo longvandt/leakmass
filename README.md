@@ -75,9 +75,20 @@ Qwen4-35B-A3B.
 ## Prior work
 
 - [langleak-bench](https://github.com/baguvics/langleak-bench): one-command leak benchmark for any OpenAI-compatible
-  server, 15 languages, compares fixes (LoRAs, adapters, a sampler) on one quant. leakmass reuses its prompts and is
-  meant to complement it on the axis it leaves open: quants and the n-gram table.
+  server, 15 languages, compares fixes (LoRAs, adapters, a sampler) on one quant (UD-IQ4_XS with a Q8_0 n-gram
+  table). Its second release (2026-12-08) lists other quants, the shipped table and a forum claim that the BF16 table
+  removes the leaks as not tested. leakmass reuses its prompts and covers exactly that axis.
 - [yi-sudo/qwen4-langfix](https://github.com/yi-sudo/qwen4-langfix): hidden-state probe + logit correction for SGLang.
+- [Comparing four quantized Qwen4-35B-A3B builds against the provider API](https://lilting.ch/en/articles/qwen4-35b-a3b-quantization-vs-api)
+  (Dec 2026): Q8_0, Q4_K_M, MLX 4-bit, NVFP4 vs API, 20 sampled answers each, one prompt; no difference reached
+  significance. This is the sample-size problem leakmass is built to avoid.
+- Unsloth [discussion #65](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/discussions/65): KLD vs BF16 per quant
+  (IQ2_XXS to Q5_K_XL) on French and code, table fixed at IQ4_NL; no per-language or foreign-script breakdown.
+- Wu et al., [Which Decisions Low-Bit Quantization Breaks, and How to Predict Them](https://arxiv.org/abs/2608.06564)
+  (2026): first-token logit margins predict decision flips under GGUF quants (q8_0, q4_k_m, iq3_xxs, iq2_m); tool
+  calls, refusals, multiple choice, not language. Notes in passing that one 3-bit build switched script in 22% of replies.
+- Pappalardo, [Estimating Silenced Tokens in Quantized LLMs](https://arxiv.org/abs/2611.29536) (2026): quantization
+  makes some tokens impossible to win greedy decoding, mostly non-Latin scripts; structural, not probability mass.
 - Marchisio et al., [How Does Quantization Affect Multilingual LLMs?](https://arxiv.org/abs/2407.03211) (2024):
   W8/W4 barely change language confusion on Command R/R+. Not GGUF, not below 4 bits, not MoE.
 
